@@ -1,7 +1,7 @@
 require("dotenv").config();
 const express = require("express");
 const cors = require("cors");
-const { MongoClient, ServerApiVersion } = require('mongodb');
+const { MongoClient, ObjectId, ServerApiVersion } = require("mongodb");
 
 const app = express();
 const port = process.env.PORT || 3000;
@@ -20,34 +20,109 @@ const client = new MongoClient(uri, {
 });
 
 let classesCollection;
+let usersCollection;
 
 async function run() {
   try {
     await client.connect();
     const db = client.db("EduManageDB");
+    usersCollection = db.collection("users");
     classesCollection = db.collection("classes");
-    console.log("MongoDB connected and classesCollection ready");
+    console.log("MongoDB connected and collections ready");
+
+    // Routes
+
+    app.get("/", (req, res) => {
+      res.send("EduManage Server is Running");
+    });
+
+    // Get all classes
+    app.get("/classes", async (req, res) => {
+      try {
+        const classes = await classesCollection.find().toArray();
+        res.json(classes);
+      } catch (err) {
+        res.status(500).json({ message: "Failed to fetch classes" });
+      }
+    });
+
+    // Add new user
+    app.post("/users", async (req, res) => {
+  try {
+    const { name, email, photoURL, role } = req.body;
+    const existingUser = await usersCollection.findOne({ email });
+    if (existingUser) {
+      return res.status(409).json({ message: "User already exists" });
+    }
+
+    const result = await usersCollection.insertOne({
+      name,
+      email,
+      photoURL,
+      role,
+    });
+
+    res.status(201).json(result);
+  } catch (err) {
+    res.status(500).json({ message: "Failed to create user" });
+  }
+});
+
+    // Get all users
+    app.get("/users", async (req, res) => {
+      try {
+        const users = await usersCollection.find().toArray();
+        res.json(users);
+      } catch (err) {
+        res.status(500).json({ message: "Failed to fetch users" });
+      }
+    });
+
+    // Get a user by email
+    app.get("/users/:email", async (req, res) => {
+      const email = req.params.email;
+      try {
+        const user = await usersCollection.findOne({ email });
+        res.json(user);
+      } catch (err) {
+        res.status(500).json({ message: "Failed to fetch user" });
+      }
+    });
+
+    // Update user role
+    app.patch("/users/:id", async (req, res) => {
+      const id = req.params.id;
+      const { role } = req.body;
+      try {
+        const result = await usersCollection.updateOne(
+          { _id: new ObjectId(id) },
+          { $set: { role } }
+        );
+        res.json(result);
+      } catch (err) {
+        res.status(500).json({ message: "Failed to update user role" });
+      }
+    });
+
+    // Delete user
+    app.delete("/users/:id", async (req, res) => {
+      const id = req.params.id;
+      try {
+        const result = await usersCollection.deleteOne({ _id: new ObjectId(id) });
+        res.json(result);
+      } catch (err) {
+        res.status(500).json({ message: "Failed to delete user" });
+      }
+    });
+
+    // Start server after routes are ready
+    app.listen(port, () => {
+      console.log(`Server running on port ${port}`);
+    });
+
   } catch (err) {
     console.error(err);
   }
 }
+
 run().catch(console.dir);
-
-// Default route
-app.get("/", (req, res) => {
-  res.send("EduManage Server is Running");
-});
-
-// Get all classes
-app.get("/classes", async (req, res) => {
-  try {
-    const classes = await classesCollection.find().toArray();
-    res.json(classes);
-  } catch (err) {
-    res.status(500).json({ message: "Failed to fetch classes" });
-  }
-});
-
-app.listen(port, () => {
-  console.log(`Server running on port ${port}`);
-});
