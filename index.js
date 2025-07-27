@@ -58,6 +58,7 @@ const client = new MongoClient(uri, {
 
 let classesCollection;
 let usersCollection;
+let enrollementsCollection;
 
 async function run() {
   try {
@@ -65,6 +66,7 @@ async function run() {
     const db = client.db("EduManageDB");
     usersCollection = db.collection("users");
     classesCollection = db.collection("classes");
+    enrollementsCollection = db.collection("enrollments");
     console.log("MongoDB connected and collections ready");
 
     // Routes
@@ -151,6 +153,26 @@ async function run() {
         res.status(500).json({ message: "Failed to delete user" });
       }
     });
+
+    // Dashboard summary route
+app.get("/dashboard-summary", async (req, res) => {
+  try {
+    const usersCount = await usersCollection.estimatedDocumentCount();
+    const classes = await classesCollection.find().toArray();
+    const enrollementsCollection = classes.reduce((sum, cls) => sum + (cls.totalEnrolled || 0), 0);
+
+    res.send({
+      totalUsers: usersCount,
+      totalClasses: classes.length,
+      totalEnrollments: enrollementsCollection,
+    });
+  } catch (error) {
+    console.error("Dashboard summary error:", error.message);
+    res.status(500).send({ message: "Failed to fetch summary" });
+  }
+});
+
+
 
     // Start server after routes are ready
     app.listen(port, () => {
