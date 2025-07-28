@@ -1,7 +1,7 @@
 require("dotenv").config();
 const express = require("express");
 const cors = require("cors");
-const { MongoClient, ObjectId, ServerApiVersion } = require("mongodb");
+const { MongoClient, ObjectId } = require("mongodb");
 const admin = require("firebase-admin");
 const serviceAccount = require("./edumanage-firebase-admin-key.json");
 
@@ -13,7 +13,8 @@ admin.initializeApp({
   credential: admin.credential.cert(serviceAccount),
 });
 
-const uri = `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASS}` +
+const uri =
+  `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASS}` +
   `@cluster0.ljb3mts.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0`;
 
 const client = new MongoClient(uri, {
@@ -36,6 +37,7 @@ async function run() {
     teacherRequestsCollection = db.collection("teacherRequests");
     console.log("🗄️ Connected to MongoDB collections");
 
+    // Verify Firebase token middleware
     const verifyFBToken = async (req, res, next) => {
       const authHeader = req.headers?.authorization;
       if (!authHeader?.startsWith("Bearer ")) {
@@ -51,6 +53,7 @@ async function run() {
       }
     };
 
+    // Verify Admin middleware
     const verifyAdmin = async (req, res, next) => {
       const email = req.decoded.email;
       const user = await usersCollection.findOne({ email });
@@ -64,6 +67,16 @@ async function run() {
       res.send("EduManage Server is Running");
     });
 
+    // Users APIs
+    app.get("/users", verifyFBToken, verifyAdmin, async (req, res) => {
+      try {
+        const users = await usersCollection.find().toArray();
+        res.send(users);
+      } catch (error) {
+        res.status(500).send({ message: "Failed to fetch users" });
+      }
+    });
+
     app.post("/users", async (req, res) => {
       const { name, email, photoURL, role = "student" } = req.body;
       try {
@@ -71,7 +84,12 @@ async function run() {
         if (existingUser) {
           return res.status(409).json({ message: "User already exists" });
         }
-        const result = await usersCollection.insertOne({ name, email, photoURL, role });
+        const result = await usersCollection.insertOne({
+          name,
+          email,
+          photoURL,
+          role,
+        });
         res.status(201).json(result);
       } catch (err) {
         res.status(500).json({ message: "Failed to create user" });
@@ -92,20 +110,21 @@ async function run() {
       res.send({ role: user?.role || null });
     });
 
+    // Teacher requests
     app.post("/teacher-requests", verifyFBToken, async (req, res) => {
       const request = req.body;
       request.status = "pending";
       request.email = req.decoded.email;
-
       try {
         const existing = await teacherRequestsCollection.findOne({
           email: request.email,
           status: { $in: ["pending", "rejected"] },
         });
         if (existing) {
-          return res.status(409).send({ message: "You already have a pending or rejected request" });
+          return res.status(409).send({
+            message: "You already have a pending or rejected request",
+          });
         }
-
         const result = await teacherRequestsCollection.insertOne(request);
         res.status(201).send({ insertedId: result.insertedId });
       } catch (err) {
@@ -171,18 +190,57 @@ async function run() {
       }
     });
 
-     app.get("/dashboard-summary", async (req, res) => {
+    // Dashboard summary
+    app.get("/dashboard-summary", async (req, res) => {
       try {
         const totalUsers = await usersCollection.countDocuments();
         const totalClasses = await classesCollection.countDocuments();
         const totalEnrollments = await enrollmentsCollection.countDocuments();
-
         res.json({ totalUsers, totalClasses, totalEnrollments });
       } catch (error) {
-        console.error("Error fetching dashboard summary:", error);
         res.status(500).json({ message: "Failed to fetch dashboard summary" });
       }
     });
+
+    // Classes APIs (no filter, all classes)
+    app.get("/classes", verifyFBToken, verifyAdmin, async (req, res) => {
+      try {
+        const result = await classesCollection.find().toArray();
+        res.send(result);
+      } catch (error) {
+        res.status(500).send({ message: "Failed to fetch classes" });
+      }
+    });
+
+    // Approve class
+    app.patch("/classes/approve/:id", verifyFBToken, verifyAdmin, async (req, res) => {
+      const id = req.params.id;
+      try {
+        const result = await classesCollection.updateOne(
+          { _id: new ObjectId(id) },
+          { $set: { status: "approved" } }
+        );
+        res.send(result);
+      } catch {
+        res.status(500).send({ message: "Failed to approve class" });
+      }
+    });
+
+    // Reject class
+    app.patch("/classes/reject/:id", verifyFBToken, verifyAdmin, async (req, res) => {
+      const id = req.params.id;
+      try {
+        const result = await classesCollection.updateOne(
+          { _id: new ObjectId(id) },
+          { $set: { status: "rejected" } }
+        );
+        res.send(result);
+      } catch {
+        res.status(500).send({ message: "Failed to reject class" });
+      }
+    });
+
+    
 
     const port = process.env.PORT || 3000;
     app.listen(port, () => console.log(`Server running on port ${port}`));
