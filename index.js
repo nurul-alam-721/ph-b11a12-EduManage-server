@@ -4,6 +4,7 @@ const cors = require("cors");
 const { MongoClient, ObjectId } = require("mongodb");
 const admin = require("firebase-admin");
 const serviceAccount = require("./edumanage-firebase-admin-key.json");
+const stripe = require("stripe")(process.env.STRIPE_SECRET_KEY);
 
 const app = express();
 app.use(cors());
@@ -26,6 +27,7 @@ let usersCollection;
 let teacherRequestsCollection;
 let classesCollection;
 let enrollmentsCollection;
+let paymentsCollection;
 
 async function run() {
   try {
@@ -34,6 +36,7 @@ async function run() {
     usersCollection = db.collection("users");
     teacherRequestsCollection = db.collection("teacherRequests");
     classesCollection = db.collection("classes");
+    paymentCollection = db.collection("payments");
     enrollmentsCollection = db.collection("enrollments");
     console.log("🗄️ Connected to MongoDB collections");
 
@@ -283,51 +286,37 @@ async function run() {
       }
     });
 
-   app.get("/classes/approved/:id", async (req, res) => {
-  try {
-    const id = req.params.id;
-    let query;
+    app.get("/classes/approved/:id", async (req, res) => {
+      try {
+        const id = req.params.id;
+        let query;
 
-    // Check if the ID is a valid ObjectId
-    if (ObjectId.isValid(id)) {
-      query = { _id: new ObjectId(id), status: "approved" };
-    } else {
-      // If not a valid ObjectId, try as a string
-      query = { _id: id, status: "approved" };
-    }
+        // Check if the ID is a valid ObjectId
+        if (ObjectId.isValid(id)) {
+          query = { _id: new ObjectId(id), status: "approved" };
+        } else {
+          // If not a valid ObjectId, try as a string
+          query = { _id: id, status: "approved" };
+        }
 
-    const classItem = await classesCollection.findOne(query);
+        const classItem = await classesCollection.findOne(query);
 
-    if (!classItem) {
-      return res.status(404).send({ 
-        message: "Class not found or not approved" 
-      });
-    }
+        if (!classItem) {
+          return res.status(404).send({
+            message: "Class not found or not approved",
+          });
+        }
 
-    res.send(classItem);
-  } catch (error) {
-    console.error("Error fetching approved class:", error);
-    res.status(500).send({ 
-      message: "Failed to fetch approved class",
-      error: error.message 
+        res.send(classItem);
+      } catch (error) {
+        console.error("Error fetching approved class:", error);
+        res.status(500).send({
+          message: "Failed to fetch approved class",
+          error: error.message,
+        });
+      }
     });
-  }
-});
-// Temporary route to check ANY class by ID (regardless of status)
-app.get("/classes/any/:id", async (req, res) => {
-  try {
-    const id = req.params.id;
-    let query = ObjectId.isValid(id) ? { _id: new ObjectId(id) } : { _id: id };
-    
-    const classItem = await classesCollection.findOne(query);
-    res.send(classItem || { message: "No class found with this ID" });
-  } catch (error) {
-    console.error("Error:", error);
-    res.status(500).send({ error: error.message });
-  }
-});
-    // MAKE THIS PUBLIC for class detail page
-
+  
     // GET teacher's classes
     app.get(
       "/classes/teacher/:email",
@@ -433,67 +422,106 @@ app.get("/classes/any/:id", async (req, res) => {
       }
     );
 
-    // Enrollments APIs
-
-    // NEW: POST a new enrollment
-    app.post("/enrollments", verifyFBToken, verifyStudent, async (req, res) => {
+  
+    // STRIPE PAYMENTS
+    // POST: Create Stripe payment intent
+    app.post("/create-payment-intent", verifyFBToken, verifyStudent, async (req, res) => {
       try {
-        const {
-          classId,
-          price,
-          transactionId,
-          studentEmail,
-          className,
-          classImage,
-          teacherName,
-        } = req.body;
+        const { amount, currency = "usd", metadata = {} } = req.body;
+        // Stripe expects amount in cents. Assuming 'amount' from frontend is in dollars.
+        // Ensure the amount is a number and convert to integer cents.
+        const amountInCents = parseInt(parseFloat(amount) * 100);
 
-        // Ensure the student making the request is the one being enrolled
-        if (req.decoded.email !== studentEmail) {
-          return res
-            .status(403)
-            .send({ message: "Forbidden: Cannot enroll another user" });
+        if (isNaN(amountInCents) || amountInCents <= 0) {
+          return res.status(400).send({ error: "Invalid amount provided." });
         }
 
-        // Check if student is already enrolled in this class
+        const paymentIntent = await stripe.paymentIntents.create({
+          amount: amountInCents,
+          currency,
+          automatic_payment_methods: { enabled: true },
+          metadata, // metadata will include classId, title, userEmail
+        });
+
+        res.send({ clientSecret: paymentIntent.client_secret });
+      } catch (err) {
+        console.error("Error creating payment intent:", err);
+        res.status(500).send({ error: err.message || "Failed to create payment intent" });
+      }
+    });
+
+    // POST: Save payment info and create enrollment (consolidated API)
+    app.post("/payments", verifyFBToken, verifyStudent, async (req, res) => {
+      try {
+        const payment = req.body;
+        const { classId, transactionId, email, amount, title, className, classImage, teacherName, studentEmail } = payment;
+
+        if (!classId || !transactionId || !email || !amount || !title) {
+          return res.status(400).send({ error: "Missing required payment details." });
+        }
+
+        // Ensure classId is a valid ObjectId before proceeding
+        if (!ObjectId.isValid(classId)) {
+          return res.status(400).send({ error: "Invalid Class ID format." });
+        }
+
+        // Check if student is already enrolled in this class to prevent duplicate enrollments via backend
         const existingEnrollment = await enrollmentsCollection.findOne({
           classId: new ObjectId(classId),
-          studentEmail: studentEmail,
+          studentEmail: studentEmail, // Use studentEmail from payment data
         });
 
         if (existingEnrollment) {
-          return res
-            .status(409)
-            .send({ message: "You are already enrolled in this class." });
+          return res.status(409).send({ message: "You are already enrolled in this class." });
         }
 
-        const enrollment = {
+        // Save to payment history (you can add more fields if needed)
+        const paymentRecord = {
+          ...payment, // Includes all data sent from frontend (classId, transactionId, etc.)
+          createdAt: new Date(),
+        };
+        const paymentResult = await paymentCollection.insertOne(paymentRecord);
+
+        // Create the enrollment record (this replaces the separate /enrollments endpoint for payment-driven enrollments)
+        const enrollmentRecord = {
           classId: new ObjectId(classId),
           studentEmail: studentEmail,
-          price: price,
+          price: amount,
           transactionId: transactionId,
           enrollmentDate: new Date(),
-          className: className,
+          className: className || title, // Use className if available, else title
           classImage: classImage,
           teacherName: teacherName,
         };
-        const result = await enrollmentsCollection.insertOne(enrollment);
+        const enrollmentResult = await enrollmentsCollection.insertOne(enrollmentRecord);
+
 
         // Increment total_enrolment for the class
-        await classesCollection.updateOne(
+        const updateResult = await classesCollection.updateOne(
           { _id: new ObjectId(classId) },
-          { $inc: { total_enrolment: 1 } }
+          {
+            $inc: { total_enrolment: 1 },
+          }
         );
 
-        res.status(201).send({
-          insertedId: result.insertedId,
-          message: "Enrollment successful!",
+        res.send({
+          insertedId: paymentResult.insertedId,
+          enrollmentId: enrollmentResult.insertedId, // Return the enrollment ID as well
+          modifiedCount: updateResult.modifiedCount,
+          message: "Payment and enrollment successful!"
         });
-      } catch (error) {
-        console.error("Error creating enrollment:", error);
-        res.status(500).send({ message: "Failed to create enrollment" });
+      } catch (err) {
+        console.error("Error processing payment and enrollment:", err);
+        res.status(500).send({ error: err.message || "Failed to process payment and enrollment." });
       }
     });
+
+    app.post("/payments", async (req, res) => {
+  const payment = req.body;
+  const result = await paymentsCollection.insertOne(payment);
+  res.send(result);
+});
+
 
     // NEW: GET enrollments for a specific user
     app.get("/enrollments/user/:email", verifyFBToken, async (req, res) => {
