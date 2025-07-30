@@ -73,6 +73,16 @@ async function run() {
       next();
     };
 
+    // Verify Student middleware
+    const verifyStudent = async (req, res, next) => {
+      const email = req.decoded.email;
+      const user = await usersCollection.findOne({ email });
+      if (!user || user.role !== "student") {
+        return res.status(403).send({ message: "Unauthorized access" });
+      }
+      next();
+    };
+
     app.get("/", (req, res) => {
       res.send("EduManage Server is Running");
     });
@@ -88,7 +98,7 @@ async function run() {
     });
 
     app.post("/users", async (req, res) => {
-      const { name, email, photoURL, role = "student" } = req.body;
+      const { name, email, photoURL, phone, role = "student" } = req.body;
       try {
         const existingUser = await usersCollection.findOne({ email });
         if (existingUser) {
@@ -99,6 +109,7 @@ async function run() {
           email,
           photoURL,
           role,
+          phone,
         });
         res.status(201).json(result);
       } catch (err) {
@@ -118,6 +129,17 @@ async function run() {
     app.get("/users/role/:email", async (req, res) => {
       const user = await usersCollection.findOne({ email: req.params.email });
       res.send({ role: user?.role || null });
+    });
+
+    app.get("/me", verifyFBToken, async (req, res) => {
+      try {
+        const user = await usersCollection.findOne({
+          email: req.decoded.email,
+        });
+        res.send(user || {});
+      } catch {
+        res.status(500).send({ message: "Failed to fetch current user" });
+      }
     });
 
     // Teacher Requests APIs
@@ -142,63 +164,87 @@ async function run() {
       }
     });
 
-    app.get("/teacher-requests/:email", verifyAdmin, verifyFBToken, async (req, res) => {
-      const email = req.params.email;
-      try {
-        const request = await teacherRequestsCollection.findOne({ email });
-        res.send(request || {});
-      } catch {
-        res.status(500).send({ message: "Failed to get request" });
+    app.get(
+      "/teacher-requests/:email",
+      verifyFBToken, // Changed from verifyAdmin to verifyFBToken
+      async (req, res) => {
+        const email = req.params.email;
+        try {
+          const request = await teacherRequestsCollection.findOne({ email });
+          res.send(request || {});
+        } catch {
+          res.status(500).send({ message: "Failed to get request" });
+        }
       }
-    });
+    );
 
-    app.get("/teacher-requests", verifyFBToken, verifyAdmin, async (req, res) => {
-      try {
-        const all = await teacherRequestsCollection.find().toArray();
-        res.send(all);
-      } catch {
-        res.status(500).send({ message: "Failed to fetch requests" });
+    app.get(
+      "/teacher-requests",
+      verifyFBToken,
+      verifyAdmin,
+      async (req, res) => {
+        try {
+          const all = await teacherRequestsCollection.find().toArray();
+          res.send(all);
+        } catch {
+          res.status(500).send({ message: "Failed to fetch requests" });
+        }
       }
-    });
+    );
 
-    app.patch("/teacher-requests/approve/:id", verifyFBToken, verifyAdmin, async (req, res) => {
-      const id = req.params.id;
-      try {
-        const result = await teacherRequestsCollection.updateOne(
-          { _id: new ObjectId(id) },
-          { $set: { status: "approved" } }
-        );
-        res.send(result);
-      } catch {
-        res.status(500).send({ message: "Failed to approve request" });
+    app.patch(
+      "/teacher-requests/approve/:id",
+      verifyFBToken,
+      verifyAdmin,
+      async (req, res) => {
+        const id = req.params.id;
+        try {
+          const result = await teacherRequestsCollection.updateOne(
+            { _id: new ObjectId(id) },
+            { $set: { status: "approved" } }
+          );
+          res.send(result);
+        } catch {
+          res.status(500).send({ message: "Failed to approve request" });
+        }
       }
-    });
+    );
 
-    app.patch("/teacher-requests/reject/:id", verifyFBToken, verifyAdmin, async (req, res) => {
-      const id = req.params.id;
-      try {
-        const result = await teacherRequestsCollection.updateOne(
-          { _id: new ObjectId(id) },
-          { $set: { status: "rejected" } }
-        );
-        res.send(result);
-      } catch {
-        res.status(500).send({ message: "Failed to reject request" });
+    app.patch(
+      "/teacher-requests/reject/:id",
+      verifyFBToken,
+      verifyAdmin,
+      async (req, res) => {
+        const id = req.params.id;
+        try {
+          const result = await teacherRequestsCollection.updateOne(
+            { _id: new ObjectId(id) },
+            { $set: { status: "rejected" } }
+          );
+          res.send(result);
+        } catch {
+          res.status(500).send({ message: "Failed to reject request" });
+        }
       }
-    });
+    );
 
-    app.patch("/users/promote-to-teacher/:email", verifyFBToken, verifyAdmin, async (req, res) => {
-      const email = req.params.email;
-      try {
-        const result = await usersCollection.updateOne(
-          { email },
-          { $set: { role: "teacher" } }
-        );
-        res.send(result);
-      } catch {
-        res.status(500).send({ message: "Failed to promote user" });
+    app.patch(
+      "/users/promote-to-teacher/:email",
+      verifyFBToken,
+      verifyAdmin,
+      async (req, res) => {
+        const email = req.params.email;
+        try {
+          const result = await usersCollection.updateOne(
+            { email },
+            { $set: { role: "teacher" } }
+          );
+          res.send(result);
+        } catch {
+          res.status(500).send({ message: "Failed to promote user" });
+        }
       }
-    });
+    );
 
     // Dashboard summary
     app.get("/dashboard-summary", async (req, res) => {
@@ -224,17 +270,80 @@ async function run() {
       }
     });
 
-    // GET teacher's classes
-    app.get("/classes/teacher/:email", verifyFBToken, verifyTeacher, async (req, res) => {
+    // GET all approved classes (for general display)
+    app.get("/classes/approved", async (req, res) => {
       try {
-        const teacherClasses = await classesCollection
-          .find({ email: req.params.email })
+        const approvedClasses = await classesCollection
+          .find({ status: "approved" })
           .toArray();
-        res.send(teacherClasses);
-      } catch (err) {
-        res.status(500).send({ message: "Failed to fetch teacher classes" });
+        res.send(approvedClasses);
+      } catch (error) {
+        console.error("Error fetching approved classes:", error);
+        res.status(500).send({ message: "Failed to fetch approved classes" });
       }
     });
+
+   app.get("/classes/approved/:id", async (req, res) => {
+  try {
+    const id = req.params.id;
+    let query;
+
+    // Check if the ID is a valid ObjectId
+    if (ObjectId.isValid(id)) {
+      query = { _id: new ObjectId(id), status: "approved" };
+    } else {
+      // If not a valid ObjectId, try as a string
+      query = { _id: id, status: "approved" };
+    }
+
+    const classItem = await classesCollection.findOne(query);
+
+    if (!classItem) {
+      return res.status(404).send({ 
+        message: "Class not found or not approved" 
+      });
+    }
+
+    res.send(classItem);
+  } catch (error) {
+    console.error("Error fetching approved class:", error);
+    res.status(500).send({ 
+      message: "Failed to fetch approved class",
+      error: error.message 
+    });
+  }
+});
+// Temporary route to check ANY class by ID (regardless of status)
+app.get("/classes/any/:id", async (req, res) => {
+  try {
+    const id = req.params.id;
+    let query = ObjectId.isValid(id) ? { _id: new ObjectId(id) } : { _id: id };
+    
+    const classItem = await classesCollection.findOne(query);
+    res.send(classItem || { message: "No class found with this ID" });
+  } catch (error) {
+    console.error("Error:", error);
+    res.status(500).send({ error: error.message });
+  }
+});
+    // MAKE THIS PUBLIC for class detail page
+
+    // GET teacher's classes
+    app.get(
+      "/classes/teacher/:email",
+      verifyFBToken,
+      verifyTeacher,
+      async (req, res) => {
+        try {
+          const teacherClasses = await classesCollection
+            .find({ email: req.params.email })
+            .toArray();
+          res.send(teacherClasses);
+        } catch (err) {
+          res.status(500).send({ message: "Failed to fetch teacher classes" });
+        }
+      }
+    );
 
     // POST new class (teacher)
     app.post("/classes", verifyFBToken, verifyTeacher, async (req, res) => {
@@ -251,54 +360,158 @@ async function run() {
     });
 
     // PATCH update class (teacher)
-    app.patch("/classes/:id", verifyFBToken, verifyTeacher, async (req, res) => {
-      try {
-        const id = req.params.id;
-        const updateDoc = { $set: req.body };
-        const result = await classesCollection.updateOne(
-          { _id: new ObjectId(id) },
-          updateDoc
-        );
-        res.send(result);
-      } catch (err) {
-        res.status(500).send({ message: "Failed to update class" });
+    app.patch(
+      "/classes/:id",
+      verifyFBToken,
+      verifyTeacher,
+      async (req, res) => {
+        try {
+          const id = req.params.id;
+          const updateDoc = { $set: req.body };
+          const result = await classesCollection.updateOne(
+            { _id: new ObjectId(id) },
+            updateDoc
+          );
+          res.send(result);
+        } catch (err) {
+          res.status(500).send({ message: "Failed to update class" });
+        }
       }
-    });
+    );
 
     // DELETE class (teacher)
-    app.delete("/classes/:id", verifyFBToken, verifyTeacher, async (req, res) => {
-      try {
-        const id = req.params.id;
-        const result = await classesCollection.deleteOne({ _id: new ObjectId(id) });
-        res.send(result);
-      } catch (err) {
-        res.status(500).send({ message: "Failed to delete class" });
+    app.delete(
+      "/classes/:id",
+      verifyFBToken,
+      verifyTeacher,
+      async (req, res) => {
+        try {
+          const id = req.params.id;
+          const result = await classesCollection.deleteOne({
+            _id: new ObjectId(id),
+          });
+          res.send(result);
+        } catch (err) {
+          res.status(500).send({ message: "Failed to delete class" });
+        }
       }
-    });
+    );
 
     // PATCH approve class (admin)
-    app.patch("/classes/approve/:id", verifyFBToken, verifyAdmin, async (req, res) => {
+    app.patch(
+      "/classes/approve/:id",
+      verifyFBToken,
+      verifyAdmin,
+      async (req, res) => {
+        try {
+          const result = await classesCollection.updateOne(
+            { _id: new ObjectId(req.params.id) },
+            { $set: { status: "approved" } }
+          );
+          res.send(result);
+        } catch {
+          res.status(500).send({ message: "Failed to approve class" });
+        }
+      }
+    );
+
+    // PATCH reject class (admin)
+    app.patch(
+      "/classes/reject/:id",
+      verifyFBToken,
+      verifyAdmin,
+      async (req, res) => {
+        try {
+          const result = await classesCollection.updateOne(
+            { _id: new ObjectId(req.params.id) },
+            { $set: { status: "rejected" } }
+          );
+          res.send(result);
+        } catch {
+          res.status(500).send({ message: "Failed to reject class" });
+        }
+      }
+    );
+
+    // Enrollments APIs
+
+    // NEW: POST a new enrollment
+    app.post("/enrollments", verifyFBToken, verifyStudent, async (req, res) => {
       try {
-        const result = await classesCollection.updateOne(
-          { _id: new ObjectId(req.params.id) },
-          { $set: { status: "approved" } }
+        const {
+          classId,
+          price,
+          transactionId,
+          studentEmail,
+          className,
+          classImage,
+          teacherName,
+        } = req.body;
+
+        // Ensure the student making the request is the one being enrolled
+        if (req.decoded.email !== studentEmail) {
+          return res
+            .status(403)
+            .send({ message: "Forbidden: Cannot enroll another user" });
+        }
+
+        // Check if student is already enrolled in this class
+        const existingEnrollment = await enrollmentsCollection.findOne({
+          classId: new ObjectId(classId),
+          studentEmail: studentEmail,
+        });
+
+        if (existingEnrollment) {
+          return res
+            .status(409)
+            .send({ message: "You are already enrolled in this class." });
+        }
+
+        const enrollment = {
+          classId: new ObjectId(classId),
+          studentEmail: studentEmail,
+          price: price,
+          transactionId: transactionId,
+          enrollmentDate: new Date(),
+          className: className,
+          classImage: classImage,
+          teacherName: teacherName,
+        };
+        const result = await enrollmentsCollection.insertOne(enrollment);
+
+        // Increment total_enrolment for the class
+        await classesCollection.updateOne(
+          { _id: new ObjectId(classId) },
+          { $inc: { total_enrolment: 1 } }
         );
-        res.send(result);
-      } catch {
-        res.status(500).send({ message: "Failed to approve class" });
+
+        res.status(201).send({
+          insertedId: result.insertedId,
+          message: "Enrollment successful!",
+        });
+      } catch (error) {
+        console.error("Error creating enrollment:", error);
+        res.status(500).send({ message: "Failed to create enrollment" });
       }
     });
 
-    // PATCH reject class (admin)
-    app.patch("/classes/reject/:id", verifyFBToken, verifyAdmin, async (req, res) => {
+    // NEW: GET enrollments for a specific user
+    app.get("/enrollments/user/:email", verifyFBToken, async (req, res) => {
       try {
-        const result = await classesCollection.updateOne(
-          { _id: new ObjectId(req.params.id) },
-          { $set: { status: "rejected" } }
-        );
-        res.send(result);
-      } catch {
-        res.status(500).send({ message: "Failed to reject class" });
+        const studentEmail = req.params.email;
+        // Ensure the user is only fetching their own enrollments
+        if (req.decoded.email !== studentEmail) {
+          return res.status(403).send({
+            message: "Forbidden: Cannot view other users' enrollments",
+          });
+        }
+        const userEnrollments = await enrollmentsCollection
+          .find({ studentEmail: studentEmail })
+          .toArray();
+        res.send(userEnrollments);
+      } catch (error) {
+        console.error("Error fetching user enrollments:", error);
+        res.status(500).send({ message: "Failed to fetch user enrollments" });
       }
     });
 
