@@ -169,7 +169,8 @@ async function run() {
 
     app.get(
       "/teacher-requests/:email",
-      verifyFBToken, // Changed from verifyAdmin to verifyFBToken
+      verifyFBToken,
+      verifyAdmin,
       async (req, res) => {
         const email = req.params.email;
         try {
@@ -316,7 +317,7 @@ async function run() {
         });
       }
     });
-  
+
     // GET teacher's classes
     app.get(
       "/classes/teacher/:email",
@@ -422,42 +423,60 @@ async function run() {
       }
     );
 
-  
     // STRIPE PAYMENTS
     // POST: Create Stripe payment intent
-    app.post("/create-payment-intent", verifyFBToken, verifyStudent, async (req, res) => {
-      try {
-        const { amount, currency = "usd", metadata = {} } = req.body;
-        // Stripe expects amount in cents. Assuming 'amount' from frontend is in dollars.
-        // Ensure the amount is a number and convert to integer cents.
-        const amountInCents = parseInt(parseFloat(amount) * 100);
+    app.post(
+      "/create-payment-intent",
+      verifyFBToken,
+      verifyStudent,
+      async (req, res) => {
+        try {
+          const { amount, currency = "usd", metadata = {} } = req.body;
+          // Stripe expects amount in cents. Assuming 'amount' from frontend is in dollars.
+          // Ensure the amount is a number and convert to integer cents.
+          const amountInCents = parseInt(parseFloat(amount) * 100);
 
-        if (isNaN(amountInCents) || amountInCents <= 0) {
-          return res.status(400).send({ error: "Invalid amount provided." });
+          if (isNaN(amountInCents) || amountInCents <= 0) {
+            return res.status(400).send({ error: "Invalid amount provided." });
+          }
+
+          const paymentIntent = await stripe.paymentIntents.create({
+            amount: amountInCents,
+            currency,
+            automatic_payment_methods: { enabled: true },
+            metadata, // metadata will include classId, title, userEmail
+          });
+
+          res.send({ clientSecret: paymentIntent.client_secret });
+        } catch (err) {
+          console.error("Error creating payment intent:", err);
+          res
+            .status(500)
+            .send({ error: err.message || "Failed to create payment intent" });
         }
-
-        const paymentIntent = await stripe.paymentIntents.create({
-          amount: amountInCents,
-          currency,
-          automatic_payment_methods: { enabled: true },
-          metadata, // metadata will include classId, title, userEmail
-        });
-
-        res.send({ clientSecret: paymentIntent.client_secret });
-      } catch (err) {
-        console.error("Error creating payment intent:", err);
-        res.status(500).send({ error: err.message || "Failed to create payment intent" });
       }
-    });
+    );
 
     // POST: Save payment info and create enrollment (consolidated API)
     app.post("/payments", verifyFBToken, verifyStudent, async (req, res) => {
       try {
         const payment = req.body;
-        const { classId, transactionId, email, amount, title, className, classImage, teacherName, studentEmail } = payment;
+        const {
+          classId,
+          transactionId,
+          email,
+          amount,
+          title,
+          className,
+          classImage,
+          teacherName,
+          studentEmail,
+        } = payment;
 
         if (!classId || !transactionId || !email || !amount || !title) {
-          return res.status(400).send({ error: "Missing required payment details." });
+          return res
+            .status(400)
+            .send({ error: "Missing required payment details." });
         }
 
         // Ensure classId is a valid ObjectId before proceeding
@@ -472,7 +491,9 @@ async function run() {
         });
 
         if (existingEnrollment) {
-          return res.status(409).send({ message: "You are already enrolled in this class." });
+          return res
+            .status(409)
+            .send({ message: "You are already enrolled in this class." });
         }
 
         // Save to payment history (you can add more fields if needed)
@@ -489,12 +510,13 @@ async function run() {
           price: amount,
           transactionId: transactionId,
           enrollmentDate: new Date(),
-          className: className || title, // Use className if available, else title
+          className: className || title,
           classImage: classImage,
           teacherName: teacherName,
         };
-        const enrollmentResult = await enrollmentsCollection.insertOne(enrollmentRecord);
-
+        const enrollmentResult = await enrollmentsCollection.insertOne(
+          enrollmentRecord
+        );
 
         // Increment total_enrolment for the class
         const updateResult = await classesCollection.updateOne(
@@ -506,42 +528,49 @@ async function run() {
 
         res.send({
           insertedId: paymentResult.insertedId,
-          enrollmentId: enrollmentResult.insertedId, // Return the enrollment ID as well
+          enrollmentId: enrollmentResult.insertedId,
           modifiedCount: updateResult.modifiedCount,
-          message: "Payment and enrollment successful!"
+          message: "Payment and enrollment successful!",
         });
       } catch (err) {
         console.error("Error processing payment and enrollment:", err);
-        res.status(500).send({ error: err.message || "Failed to process payment and enrollment." });
+        res
+          .status(500)
+          .send({
+            error: err.message || "Failed to process payment and enrollment.",
+          });
       }
     });
 
     app.post("/payments", async (req, res) => {
-  const payment = req.body;
-  const result = await paymentsCollection.insertOne(payment);
-  res.send(result);
-});
-
-
-    // NEW: GET enrollments for a specific user
-    app.get("/enrollments/user/:email", verifyFBToken, async (req, res) => {
-      try {
-        const studentEmail = req.params.email;
-        // Ensure the user is only fetching their own enrollments
-        if (req.decoded.email !== studentEmail) {
-          return res.status(403).send({
-            message: "Forbidden: Cannot view other users' enrollments",
-          });
-        }
-        const userEnrollments = await enrollmentsCollection
-          .find({ studentEmail: studentEmail })
-          .toArray();
-        res.send(userEnrollments);
-      } catch (error) {
-        console.error("Error fetching user enrollments:", error);
-        res.status(500).send({ message: "Failed to fetch user enrollments" });
-      }
+      const payment = req.body;
+      const result = await paymentsCollection.insertOne(payment);
+      res.send(result);
     });
+
+    app.get(
+      "/enrollments/:email",
+      verifyFBToken,
+      verifyStudent,
+      async (req, res) => {
+        try {
+          const studentEmail = req.params.email;
+          // Ensure the logged-in user can only fetch their own enrollments
+          if (req.decoded.email !== studentEmail) {
+            return res.status(403).send({
+              message: "Forbidden: Cannot view other users' enrollments",
+            });
+          }
+          const userEnrollments = await enrollmentsCollection
+            .find({ studentEmail: studentEmail })
+            .toArray();
+          res.send(userEnrollments);
+        } catch (error) {
+          console.error("Error fetching user enrollments:", error);
+          res.status(500).send({ message: "Failed to fetch user enrollments" });
+        }
+      }
+    );
 
     const port = process.env.PORT || 3000;
     app.listen(port, () => console.log(`Server running on port ${port}`));
