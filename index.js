@@ -167,32 +167,24 @@ async function run() {
       }
     });
 
-    app.get(
-      "/teacher-requests/:email",
-      verifyFBToken,
-      async (req, res) => {
-        const email = req.params.email;
-        try {
-          const request = await teacherRequestsCollection.findOne({ email });
-          res.send(request || {});
-        } catch {
-          res.status(500).send({ message: "Failed to get request" });
-        }
+    app.get("/teacher-requests/:email", verifyFBToken, async (req, res) => {
+      const email = req.params.email;
+      try {
+        const request = await teacherRequestsCollection.findOne({ email });
+        res.send(request || {});
+      } catch {
+        res.status(500).send({ message: "Failed to get request" });
       }
-    );
+    });
 
-    app.get(
-      "/teacher-requests",
-      verifyFBToken,
-      async (req, res) => {
-        try {
-          const all = await teacherRequestsCollection.find().toArray();
-          res.send(all);
-        } catch {
-          res.status(500).send({ message: "Failed to fetch requests" });
-        }
+    app.get("/teacher-requests", verifyFBToken, async (req, res) => {
+      try {
+        const all = await teacherRequestsCollection.find().toArray();
+        res.send(all);
+      } catch {
+        res.status(500).send({ message: "Failed to fetch requests" });
       }
-    );
+    });
 
     app.patch(
       "/teacher-requests/approve/:id",
@@ -348,32 +340,38 @@ async function run() {
     });
 
     app.get("/classes/:id", async (req, res) => {
-  const id = req.params.id;
-  try {
-    const classData = await db.collection("classes").findOne({ _id: new ObjectId(id) });
-    if (!classData) {
-      return res.status(404).json({ message: "Class not found" });
-    }
-    res.send(classData);
-  } catch (error) {
-    res.status(500).json({ message: "Failed to fetch class", error: error.message });
-  }
-});
+      const id = req.params.id;
+      try {
+        const classData = await db
+          .collection("classes")
+          .findOne({ _id: new ObjectId(id) });
+        if (!classData) {
+          return res.status(404).json({ message: "Class not found" });
+        }
+        res.send(classData);
+      } catch (error) {
+        res
+          .status(500)
+          .json({ message: "Failed to fetch class", error: error.message });
+      }
+    });
 
-app.get("/assignments/class/:classId", async (req, res) => {
-  const classId = req.params.classId;
-  try {
-    const assignments = await db
-      .collection("assignments")
-      .find({ classId: classId }) // Assuming you store classId as a string (not ObjectId)
-      .toArray();
+    app.get("/assignments/class/:classId", async (req, res) => {
+      const classId = req.params.classId;
+      try {
+        const assignments = await db
+          .collection("assignments")
+          .find({ classId: classId })
+          .toArray();
 
-    res.send(assignments);
-  } catch (error) {
-    res.status(500).json({ message: "Failed to fetch assignments", error: error.message });
-  }
-});
-
+        res.send(assignments);
+      } catch (error) {
+        res.status(500).json({
+          message: "Failed to fetch assignments",
+          error: error.message,
+        });
+      }
+    });
 
     // PATCH update class (teacher)
     app.patch(
@@ -394,6 +392,26 @@ app.get("/assignments/class/:classId", async (req, res) => {
         }
       }
     );
+
+    app.post("/submissions", async (req, res) => {
+      const submission = req.body;
+      const result = await db.collection("submissions").insertOne(submission);
+      res.send(result);
+    });
+
+    app.patch("/assignments/:id/increment", async (req, res) => {
+      const id = req.params.id;
+      const result = await db
+        .collection("assignments")
+        .updateOne({ _id: new ObjectId(id) }, { $inc: { submissionCount: 1 } });
+      res.send(result);
+    });
+
+    app.post("/feedbacks", async (req, res) => {
+      const feedback = req.body;
+      const result = await db.collection("feedbacks").insertOne(feedback);
+      res.send(result);
+    });
 
     // DELETE class (teacher)
     app.delete(
@@ -560,11 +578,9 @@ app.get("/assignments/class/:classId", async (req, res) => {
         });
       } catch (err) {
         console.error("Error processing payment and enrollment:", err);
-        res
-          .status(500)
-          .send({
-            error: err.message || "Failed to process payment and enrollment.",
-          });
+        res.status(500).send({
+          error: err.message || "Failed to process payment and enrollment.",
+        });
       }
     });
 
@@ -597,6 +613,17 @@ app.get("/assignments/class/:classId", async (req, res) => {
         }
       }
     );
+
+    app.get("/enrollments/count/:classId", async (req, res) => {
+      const classId = req.params.classId;
+      const count = await enrollmentCollection.countDocuments({ classId });
+      res.send({ count });
+    });
+    app.get("/assignments/class/:classId", async (req, res) => {
+      const classId = req.params.classId;
+      const result = await assignmentsCollection.find({ classId }).toArray();
+      res.send(result);
+    });
 
     const port = process.env.PORT || 3000;
     app.listen(port, () => console.log(`Server running on port ${port}`));
