@@ -170,7 +170,6 @@ async function run() {
     app.get(
       "/teacher-requests/:email",
       verifyFBToken,
-      verifyAdmin,
       async (req, res) => {
         const email = req.params.email;
         try {
@@ -185,7 +184,6 @@ async function run() {
     app.get(
       "/teacher-requests",
       verifyFBToken,
-      verifyAdmin,
       async (req, res) => {
         try {
           const all = await teacherRequestsCollection.find().toArray();
@@ -348,6 +346,34 @@ async function run() {
         res.status(500).send({ message: "Failed to add class" });
       }
     });
+
+    app.get("/classes/:id", async (req, res) => {
+  const id = req.params.id;
+  try {
+    const classData = await db.collection("classes").findOne({ _id: new ObjectId(id) });
+    if (!classData) {
+      return res.status(404).json({ message: "Class not found" });
+    }
+    res.send(classData);
+  } catch (error) {
+    res.status(500).json({ message: "Failed to fetch class", error: error.message });
+  }
+});
+
+app.get("/assignments/class/:classId", async (req, res) => {
+  const classId = req.params.classId;
+  try {
+    const assignments = await db
+      .collection("assignments")
+      .find({ classId: classId }) // Assuming you store classId as a string (not ObjectId)
+      .toArray();
+
+    res.send(assignments);
+  } catch (error) {
+    res.status(500).json({ message: "Failed to fetch assignments", error: error.message });
+  }
+});
+
 
     // PATCH update class (teacher)
     app.patch(
