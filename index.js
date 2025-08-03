@@ -5,29 +5,27 @@ const { MongoClient, ObjectId } = require("mongodb");
 const admin = require("firebase-admin");
 const serviceAccount = require("./edumanage-firebase-admin-key.json");
 const stripe = require("stripe")(process.env.STRIPE_SECRET_KEY);
-
 const app = express();
 app.use(cors());
 app.use(express.json());
-
 admin.initializeApp({
   credential: admin.credential.cert(serviceAccount),
 });
-
 const uri =
   `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASS}` +
   `@cluster0.ljb3mts.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0`;
-
 const client = new MongoClient(uri, {
   useNewUrlParser: true,
   useUnifiedTopology: true,
 });
-
 let usersCollection;
 let teacherRequestsCollection;
 let classesCollection;
 let enrollmentsCollection;
 let paymentsCollection;
+let assignmentsCollection;
+let submissionsCollection;
+let teachingEvaluationsCollection;
 
 async function run() {
   try {
@@ -36,8 +34,11 @@ async function run() {
     usersCollection = db.collection("users");
     teacherRequestsCollection = db.collection("teacherRequests");
     classesCollection = db.collection("classes");
-    paymentCollection = db.collection("payments");
+    paymentsCollection = db.collection("payments");
     enrollmentsCollection = db.collection("enrollments");
+    assignmentsCollection = db.collection("assignments");
+    submissionsCollection = db.collection("submissions");
+    teachingEvaluationsCollection = db.collection("teachingEvaluations");
     console.log("🗄️ Connected to MongoDB collections");
 
     // Verify Firebase token middleware
@@ -101,7 +102,14 @@ async function run() {
     });
 
     app.post("/users", async (req, res) => {
-      const { name, email, photoURL, phone, role = "student" } = req.body;
+      const {
+        name,
+        email,
+        photoURL,
+        phone,
+        joinDate,
+        role = "student",
+      } = req.body;
       try {
         const existingUser = await usersCollection.findOne({ email });
         if (existingUser) {
@@ -113,6 +121,7 @@ async function run() {
           photoURL,
           role,
           phone,
+          joinDate,
         });
         res.status(201).json(result);
       } catch (err) {
@@ -253,7 +262,6 @@ async function run() {
     });
 
     // Classes APIs
-
     // GET all classes (admin, no filter)
     app.get("/classes", verifyFBToken, verifyAdmin, async (req, res) => {
       try {
@@ -281,7 +289,6 @@ async function run() {
       try {
         const id = req.params.id;
         let query;
-
         // Check if the ID is a valid ObjectId
         if (ObjectId.isValid(id)) {
           query = { _id: new ObjectId(id), status: "approved" };
@@ -289,15 +296,12 @@ async function run() {
           // If not a valid ObjectId, try as a string
           query = { _id: id, status: "approved" };
         }
-
         const classItem = await classesCollection.findOne(query);
-
         if (!classItem) {
           return res.status(404).send({
             message: "Class not found or not approved",
           });
         }
-
         res.send(classItem);
       } catch (error) {
         console.error("Error fetching approved class:", error);
@@ -342,32 +346,14 @@ async function run() {
     app.get("/classes/:id", async (req, res) => {
       const id = req.params.id;
       try {
-        const classData = await db
-          .collection("classes")
-          .findOne({ _id: new ObjectId(id) });
+        const classData = await classesCollection.findOne({ _id: new ObjectId(id) });
         if (!classData) {
           return res.status(404).json({ message: "Class not found" });
         }
         res.send(classData);
       } catch (error) {
-        res
-          .status(500)
-          .json({ message: "Failed to fetch class", error: error.message });
-      }
-    });
-
-    app.get("/assignments/class/:classId", async (req, res) => {
-      const classId = req.params.classId;
-      try {
-        const assignments = await db
-          .collection("assignments")
-          .find({ classId: classId })
-          .toArray();
-
-        res.send(assignments);
-      } catch (error) {
         res.status(500).json({
-          message: "Failed to fetch assignments",
+          message: "Failed to fetch class",
           error: error.message,
         });
       }
@@ -392,26 +378,6 @@ async function run() {
         }
       }
     );
-
-    app.post("/submissions", async (req, res) => {
-      const submission = req.body;
-      const result = await db.collection("submissions").insertOne(submission);
-      res.send(result);
-    });
-
-    app.patch("/assignments/:id/increment", async (req, res) => {
-      const id = req.params.id;
-      const result = await db
-        .collection("assignments")
-        .updateOne({ _id: new ObjectId(id) }, { $inc: { submissionCount: 1 } });
-      res.send(result);
-    });
-
-    app.post("/feedbacks", async (req, res) => {
-      const feedback = req.body;
-      const result = await db.collection("feedbacks").insertOne(feedback);
-      res.send(result);
-    });
 
     // DELETE class (teacher)
     app.delete(
@@ -479,18 +445,15 @@ async function run() {
           // Stripe expects amount in cents. Assuming 'amount' from frontend is in dollars.
           // Ensure the amount is a number and convert to integer cents.
           const amountInCents = parseInt(parseFloat(amount) * 100);
-
           if (isNaN(amountInCents) || amountInCents <= 0) {
             return res.status(400).send({ error: "Invalid amount provided." });
           }
-
           const paymentIntent = await stripe.paymentIntents.create({
             amount: amountInCents,
             currency,
             automatic_payment_methods: { enabled: true },
             metadata, // metadata will include classId, title, userEmail
           });
-
           res.send({ clientSecret: paymentIntent.client_secret });
         } catch (err) {
           console.error("Error creating payment intent:", err);
@@ -516,37 +479,31 @@ async function run() {
           teacherName,
           studentEmail,
         } = payment;
-
         if (!classId || !transactionId || !email || !amount || !title) {
           return res
             .status(400)
             .send({ error: "Missing required payment details." });
         }
-
         // Ensure classId is a valid ObjectId before proceeding
         if (!ObjectId.isValid(classId)) {
           return res.status(400).send({ error: "Invalid Class ID format." });
         }
-
         // Check if student is already enrolled in this class to prevent duplicate enrollments via backend
         const existingEnrollment = await enrollmentsCollection.findOne({
           classId: new ObjectId(classId),
           studentEmail: studentEmail, // Use studentEmail from payment data
         });
-
         if (existingEnrollment) {
           return res
             .status(409)
             .send({ message: "You are already enrolled in this class." });
         }
-
         // Save to payment history (you can add more fields if needed)
         const paymentRecord = {
           ...payment, // Includes all data sent from frontend (classId, transactionId, etc.)
           createdAt: new Date(),
         };
-        const paymentResult = await paymentCollection.insertOne(paymentRecord);
-
+        const paymentResult = await paymentsCollection.insertOne(paymentRecord);
         // Create the enrollment record (this replaces the separate /enrollments endpoint for payment-driven enrollments)
         const enrollmentRecord = {
           classId: new ObjectId(classId),
@@ -561,7 +518,6 @@ async function run() {
         const enrollmentResult = await enrollmentsCollection.insertOne(
           enrollmentRecord
         );
-
         // Increment total_enrolment for the class
         const updateResult = await classesCollection.updateOne(
           { _id: new ObjectId(classId) },
@@ -569,7 +525,6 @@ async function run() {
             $inc: { total_enrolment: 1 },
           }
         );
-
         res.send({
           insertedId: paymentResult.insertedId,
           enrollmentId: enrollmentResult.insertedId,
@@ -582,12 +537,6 @@ async function run() {
           error: err.message || "Failed to process payment and enrollment.",
         });
       }
-    });
-
-    app.post("/payments", async (req, res) => {
-      const payment = req.body;
-      const result = await paymentsCollection.insertOne(payment);
-      res.send(result);
     });
 
     app.get(
@@ -614,15 +563,126 @@ async function run() {
       }
     );
 
-    app.get("/enrollments/count/:classId", async (req, res) => {
+    // Get enrollments for a specific class
+    app.get("/enrollments/class/:classId", async (req, res) => {
       const classId = req.params.classId;
-      const count = await enrollmentCollection.countDocuments({ classId });
-      res.send({ count });
+      try {
+        const enrollments = await enrollmentsCollection
+          .find({ classId: new ObjectId(classId) })
+          .toArray();
+        res.send(enrollments);
+      } catch (error) {
+        res.status(500).json({
+          message: "Failed to fetch enrollments",
+          error: error.message,
+        });
+      }
     });
+
+    // Assignments APIs
     app.get("/assignments/class/:classId", async (req, res) => {
       const classId = req.params.classId;
-      const result = await assignmentsCollection.find({ classId }).toArray();
-      res.send(result);
+      try {
+        const assignments = await assignmentsCollection.find({ classId }).toArray();
+        res.send(assignments);
+      } catch (error) {
+        res.status(500).json({
+          message: "Failed to fetch assignments",
+          error: error.message,
+        });
+      }
+    });
+
+    app.post("/assignments", verifyFBToken, verifyTeacher, async (req, res) => {
+      try {
+        const assignment = req.body;
+        const result = await assignmentsCollection.insertOne({
+          ...assignment,
+          createdAt: new Date(),
+        });
+        res.send(result);
+      } catch (error) {
+        console.error("Error creating assignment:", error);
+        res.status(500).json({
+          message: "Failed to create assignment",
+          error: error.message,
+        });
+      }
+    });
+
+    app.patch("/assignments/:id/increment", async (req, res) => {
+      const id = req.params.id;
+      try {
+        const result = await assignmentsCollection.updateOne(
+          { _id: new ObjectId(id) },
+          { $inc: { submissionCount: 1 } }
+        );
+        res.send(result);
+      } catch (error) {
+        res.status(500).json({
+          message: "Failed to update submission count",
+          error: error.message,
+        });
+      }
+    });
+
+    // Submissions APIs
+    app.post("/submissions", async (req, res) => {
+      try {
+        const submission = req.body;
+        const result = await submissionsCollection.insertOne(submission);
+        res.send(result);
+      } catch (error) {
+        res.status(500).json({
+          message: "Failed to create submission",
+          error: error.message,
+        });
+      }
+    });
+
+    // Get submissions for a specific class
+    app.get("/submissions/class/:classId", async (req, res) => {
+      const classId = req.params.classId;
+      try {
+        const submissions = await submissionsCollection
+          .find({ classId: classId })
+          .toArray();
+        res.send(submissions);
+      } catch (error) {
+        res.status(500).json({
+          message: "Failed to fetch submissions",
+          error: error.message,
+        });
+      }
+    });
+
+    // Teaching Evaluation APIs
+    app.post("/teaching-evaluation", async (req, res) => {
+      try {
+        const feedback = req.body;
+        const result = await teachingEvaluationsCollection.insertOne(feedback);
+        res.send(result);
+      } catch (error) {
+        res.status(500).json({
+          message: "Failed to submit teaching evaluation",
+          error: error.message,
+        });
+      }
+    });
+
+    app.get("/teaching-evaluation", async (req, res) => {
+      try {
+        const result = await teachingEvaluationsCollection
+          .find()
+          .sort({ createdAt: -1 })
+          .toArray();
+        res.send(result);
+      } catch (error) {
+        res.status(500).json({
+          message: "Failed to fetch teaching evaluations",
+          error: error.message,
+        });
+      }
     });
 
     const port = process.env.PORT || 3000;
