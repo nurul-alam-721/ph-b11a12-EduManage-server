@@ -539,6 +539,51 @@ async function run() {
       }
     });
 
+    // Add this endpoint to your server code
+app.get("/payments/student", verifyFBToken, verifyStudent, async (req, res) => {
+  try {
+    const studentEmail = req.decoded.email;
+    
+    // Get all payments for the student
+    const payments = await paymentsCollection
+      .find({ studentEmail: studentEmail })
+      .sort({ createdAt: -1 }) // Most recent first
+      .toArray();
+    
+    // Add payment method default (Stripe) for all payments
+    const paymentsWithMethod = payments.map(payment => ({
+      ...payment,
+      paymentMethod: "Stripe" // Default payment method
+    }));
+    
+    res.send(paymentsWithMethod);
+  } catch (error) {
+    console.error("Error fetching student payments:", error);
+    res.status(500).send({ message: "Failed to fetch payments" });
+  }
+});
+
+
+app.get("/payments/:id", verifyFBToken, verifyStudent, async (req, res) => {
+  try {
+    const paymentId = req.params.id;
+    const payment = await paymentsCollection.findOne({ 
+      _id: new ObjectId(paymentId),
+      studentEmail: req.decoded.email 
+    });
+    
+    if (!payment) {
+      return res.status(404).send({ message: "Payment not found" });
+    }
+    
+    res.send({ ...payment, paymentMethod: "Stripe" });
+  } catch (error) {
+    res.status(500).send({ message: "Failed to fetch payment details" });
+  }
+});
+
+
+
     app.get(
       "/enrollments/:email",
       verifyFBToken,
