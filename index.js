@@ -26,7 +26,6 @@ let paymentsCollection;
 let assignmentsCollection;
 let submissionsCollection;
 let teachingEvaluationsCollection;
-
 async function run() {
   try {
     await client.connect();
@@ -39,8 +38,6 @@ async function run() {
     assignmentsCollection = db.collection("assignments");
     submissionsCollection = db.collection("submissions");
     teachingEvaluationsCollection = db.collection("teachingEvaluations");
-    console.log("🗄️ Connected to MongoDB collections");
-
     // Verify Firebase token middleware
     const verifyFBToken = async (req, res, next) => {
       const authHeader = req.headers?.authorization;
@@ -56,7 +53,6 @@ async function run() {
         return res.status(403).send({ error: "Forbidden: Invalid token" });
       }
     };
-
     // Verify Admin middleware
     const verifyAdmin = async (req, res, next) => {
       const email = req.decoded.email;
@@ -66,7 +62,6 @@ async function run() {
       }
       next();
     };
-
     // Verify Teacher middleware
     const verifyTeacher = async (req, res, next) => {
       const email = req.decoded.email;
@@ -76,7 +71,6 @@ async function run() {
       }
       next();
     };
-
     // Verify Student middleware
     const verifyStudent = async (req, res, next) => {
       const email = req.decoded.email;
@@ -86,11 +80,9 @@ async function run() {
       }
       next();
     };
-
     app.get("/", (req, res) => {
       res.send("EduManage Server is Running");
     });
-
     // Users APIs
     app.get("/users", verifyFBToken, verifyAdmin, async (req, res) => {
       try {
@@ -100,7 +92,6 @@ async function run() {
         res.status(500).send({ message: "Failed to fetch users" });
       }
     });
-
     app.post("/users", async (req, res) => {
       const {
         name,
@@ -128,7 +119,6 @@ async function run() {
         res.status(500).json({ message: "Failed to create user" });
       }
     });
-
     app.get("/users/:email", async (req, res) => {
       try {
         const user = await usersCollection.findOne({ email: req.params.email });
@@ -137,12 +127,10 @@ async function run() {
         res.status(500).json({ message: "Failed to fetch user" });
       }
     });
-
     app.get("/users/role/:email", async (req, res) => {
       const user = await usersCollection.findOne({ email: req.params.email });
       res.send({ role: user?.role || null });
     });
-
     app.get("/me", verifyFBToken, async (req, res) => {
       try {
         const user = await usersCollection.findOne({
@@ -175,7 +163,6 @@ async function run() {
         res.status(500).send({ message: "Failed to submit request" });
       }
     });
-
     app.get("/teacher-requests/:email", verifyFBToken, async (req, res) => {
       const email = req.params.email;
       try {
@@ -185,7 +172,6 @@ async function run() {
         res.status(500).send({ message: "Failed to get request" });
       }
     });
-
     app.get("/teacher-requests", verifyFBToken, async (req, res) => {
       try {
         const all = await teacherRequestsCollection.find().toArray();
@@ -194,7 +180,6 @@ async function run() {
         res.status(500).send({ message: "Failed to fetch requests" });
       }
     });
-
     app.patch(
       "/teacher-requests/approve/:id",
       verifyFBToken,
@@ -212,7 +197,6 @@ async function run() {
         }
       }
     );
-
     app.patch(
       "/teacher-requests/reject/:id",
       verifyFBToken,
@@ -230,7 +214,6 @@ async function run() {
         }
       }
     );
-
     app.patch(
       "/users/promote-to-teacher/:email",
       verifyFBToken,
@@ -249,6 +232,70 @@ async function run() {
       }
     );
 
+    // Add this endpoint to make a user an admin
+    app.patch(
+      "/users/make-admin/:id",
+      verifyFBToken,
+      verifyAdmin,
+      async (req, res) => {
+        const id = req.params.id;
+        try {
+          const result = await usersCollection.updateOne(
+            { _id: new ObjectId(id) },
+            { $set: { role: "admin" } }
+          );
+          if (result.matchedCount === 0) {
+            return res.status(404).send({ message: "User not found" });
+          }
+          res.send(result);
+        } catch (error) {
+        
+          res.status(500).send({ message: "Failed to make user admin" });
+        }
+      }
+    );
+
+    app.patch(
+      "/users/make-admin/:id",
+      verifyFBToken,
+      verifyAdmin,
+      async (req, res) => {
+        const id = req.params.id;
+        try {
+          const result = await usersCollection.updateOne(
+            { _id: new ObjectId(id) },
+            { $set: { role: "admin" } }
+          );
+          if (result.matchedCount === 0) {
+            return res.status(404).send({ message: "User not found" });
+          }
+          res.send(result);
+        } catch (error) {
+          res.status(500).send({ message: "Failed to make user admin" });
+        }
+      }
+    );
+
+    app.patch(
+      "/users/remove-admin/:id",
+      verifyFBToken,
+      verifyAdmin,
+      async (req, res) => {
+        const id = req.params.id;
+        try {
+          const result = await usersCollection.updateOne(
+            { _id: new ObjectId(id) },
+            { $set: { role: "student" } }
+          );
+          if (result.matchedCount === 0) {
+            return res.status(404).send({ message: "User not found" });
+          }
+          res.send(result);
+        } catch (error) {
+          res.status(500).send({ message: "Failed to remove admin role" });
+        }
+      }
+    );
     // Dashboard summary
     app.get("/dashboard-summary", async (req, res) => {
       try {
@@ -260,7 +307,6 @@ async function run() {
         res.status(500).json({ message: "Failed to fetch dashboard summary" });
       }
     });
-
     // Classes APIs
     // GET all classes (admin, no filter)
     app.get("/classes", verifyFBToken, verifyAdmin, async (req, res) => {
@@ -271,20 +317,56 @@ async function run() {
         res.status(500).send({ message: "Failed to fetch classes" });
       }
     });
-
-    // GET all approved classes (for general display)
+    // GET all approved classes (for general display) - MODIFIED
     app.get("/classes/approved", async (req, res) => {
       try {
+       
         const approvedClasses = await classesCollection
           .find({ status: "approved" })
           .toArray();
-        res.send(approvedClasses);
+
+      
+
+        // Transform the data to ensure all required fields are present
+        const transformedClasses = await Promise.all(
+          approvedClasses.map(async (classItem) => {
+            // Get instructor name if missing
+            let instructorName = classItem.instructorName;
+            if (!instructorName && classItem.email) {
+              const instructor = await usersCollection.findOne({
+                email: classItem.email,
+              });
+              instructorName = instructor
+                ? instructor.name
+                : "Expert Instructor";
+            }
+
+            // Set default image if missing
+            const image =
+              classItem.image ||
+              "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?ixlib=rb-4.0.3&auto=format&fit=crop&w=600&q=80";
+
+            // Ensure totalEnrolled exists and is a number
+            const totalEnrolled = classItem.totalEnrolled || 0;
+
+            // Return the transformed class object
+            return {
+              ...classItem,
+              instructorName,
+              image,
+              totalEnrolled,
+              // Add alias for compatibility with frontend
+              totalEnrolled : totalEnrolled,
+            };
+          })
+        );
+
+        res.send(transformedClasses);
       } catch (error) {
-        console.error("Error fetching approved classes:", error);
+       
         res.status(500).send({ message: "Failed to fetch approved classes" });
       }
     });
-
     app.get("/classes/approved/:id", async (req, res) => {
       try {
         const id = req.params.id;
@@ -304,14 +386,13 @@ async function run() {
         }
         res.send(classItem);
       } catch (error) {
-        console.error("Error fetching approved class:", error);
+       
         res.status(500).send({
           message: "Failed to fetch approved class",
           error: error.message,
         });
       }
     });
-
     // GET teacher's classes
     app.get(
       "/classes/teacher/:email",
@@ -328,25 +409,34 @@ async function run() {
         }
       }
     );
-
-    // POST new class (teacher)
+    // POST new class (teacher) - MODIFIED
     app.post("/classes", verifyFBToken, verifyTeacher, async (req, res) => {
       try {
         const newClass = req.body;
         newClass.status = "pending";
         newClass.totalEnrolled = 0;
         newClass.createdAt = new Date();
+
+        // Add instructor name if not provided
+        if (!newClass.instructorName) {
+          const user = await usersCollection.findOne({
+            email: req.decoded.email,
+          });
+          newClass.instructorName = user ? user.name : "Expert Instructor";
+        }
+
         const result = await classesCollection.insertOne(newClass);
         res.send(result);
       } catch (err) {
         res.status(500).send({ message: "Failed to add class" });
       }
     });
-
     app.get("/classes/:id", async (req, res) => {
       const id = req.params.id;
       try {
-        const classData = await classesCollection.findOne({ _id: new ObjectId(id) });
+        const classData = await classesCollection.findOne({
+          _id: new ObjectId(id),
+        });
         if (!classData) {
           return res.status(404).json({ message: "Class not found" });
         }
@@ -358,7 +448,6 @@ async function run() {
         });
       }
     });
-
     // PATCH update class (teacher)
     app.patch(
       "/classes/:id",
@@ -378,7 +467,6 @@ async function run() {
         }
       }
     );
-
     // DELETE class (teacher)
     app.delete(
       "/classes/:id",
@@ -396,7 +484,6 @@ async function run() {
         }
       }
     );
-
     // PATCH approve class (admin)
     app.patch(
       "/classes/approve/:id",
@@ -414,7 +501,6 @@ async function run() {
         }
       }
     );
-
     // PATCH reject class (admin)
     app.patch(
       "/classes/reject/:id",
@@ -432,7 +518,6 @@ async function run() {
         }
       }
     );
-
     // STRIPE PAYMENTS
     // POST: Create Stripe payment intent
     app.post(
@@ -456,15 +541,14 @@ async function run() {
           });
           res.send({ clientSecret: paymentIntent.client_secret });
         } catch (err) {
-          console.error("Error creating payment intent:", err);
+          
           res
             .status(500)
             .send({ error: err.message || "Failed to create payment intent" });
         }
       }
     );
-
-    // POST: Save payment info and create enrollment (consolidated API)
+    // POST: Save payment info and create enrollment (consolidated API) - MODIFIED
     app.post("/payments", verifyFBToken, verifyStudent, async (req, res) => {
       try {
         const payment = req.body;
@@ -518,11 +602,11 @@ async function run() {
         const enrollmentResult = await enrollmentsCollection.insertOne(
           enrollmentRecord
         );
-        // Increment total_enrolment for the class
+        // Increment totalEnrolled for the class (FIXED FIELD NAME)
         const updateResult = await classesCollection.updateOne(
           { _id: new ObjectId(classId) },
           {
-            $inc: { total_enrolment: 1 },
+            $inc: { totalEnrolled: 1 },
           }
         );
         res.send({
@@ -532,57 +616,58 @@ async function run() {
           message: "Payment and enrollment successful!",
         });
       } catch (err) {
-        console.error("Error processing payment and enrollment:", err);
+       
         res.status(500).send({
           error: err.message || "Failed to process payment and enrollment.",
         });
       }
     });
-
     // Add this endpoint to your server code
-app.get("/payments/student", verifyFBToken, verifyStudent, async (req, res) => {
-  try {
-    const studentEmail = req.decoded.email;
-    
-    // Get all payments for the student
-    const payments = await paymentsCollection
-      .find({ studentEmail: studentEmail })
-      .sort({ createdAt: -1 }) // Most recent first
-      .toArray();
-    
-    // Add payment method default (Stripe) for all payments
-    const paymentsWithMethod = payments.map(payment => ({
-      ...payment,
-      paymentMethod: "Stripe" // Default payment method
-    }));
-    
-    res.send(paymentsWithMethod);
-  } catch (error) {
-    console.error("Error fetching student payments:", error);
-    res.status(500).send({ message: "Failed to fetch payments" });
-  }
-});
+    app.get(
+      "/payments/student",
+      verifyFBToken,
+      verifyStudent,
+      async (req, res) => {
+        try {
+          const studentEmail = req.decoded.email;
 
+          // Get all payments for the student
+          const payments = await paymentsCollection
+            .find({ studentEmail: studentEmail })
+            .sort({ createdAt: -1 }) // Most recent first
+            .toArray();
 
-app.get("/payments/:id", verifyFBToken, verifyStudent, async (req, res) => {
-  try {
-    const paymentId = req.params.id;
-    const payment = await paymentsCollection.findOne({ 
-      _id: new ObjectId(paymentId),
-      studentEmail: req.decoded.email 
+          // Add payment method default (Stripe) for all payments
+          const paymentsWithMethod = payments.map((payment) => ({
+            ...payment,
+            paymentMethod: "Stripe", // Default payment method
+          }));
+
+          res.send(paymentsWithMethod);
+        } catch (error) {
+         
+          res.status(500).send({ message: "Failed to fetch payments" });
+        }
+      }
+    );
+
+    app.get("/payments/:id", verifyFBToken, verifyStudent, async (req, res) => {
+      try {
+        const paymentId = req.params.id;
+        const payment = await paymentsCollection.findOne({
+          _id: new ObjectId(paymentId),
+          studentEmail: req.decoded.email,
+        });
+
+        if (!payment) {
+          return res.status(404).send({ message: "Payment not found" });
+        }
+
+        res.send({ ...payment, paymentMethod: "Stripe" });
+      } catch (error) {
+        res.status(500).send({ message: "Failed to fetch payment details" });
+      }
     });
-    
-    if (!payment) {
-      return res.status(404).send({ message: "Payment not found" });
-    }
-    
-    res.send({ ...payment, paymentMethod: "Stripe" });
-  } catch (error) {
-    res.status(500).send({ message: "Failed to fetch payment details" });
-  }
-});
-
-
 
     app.get(
       "/enrollments/:email",
@@ -602,12 +687,11 @@ app.get("/payments/:id", verifyFBToken, verifyStudent, async (req, res) => {
             .toArray();
           res.send(userEnrollments);
         } catch (error) {
-          console.error("Error fetching user enrollments:", error);
+         
           res.status(500).send({ message: "Failed to fetch user enrollments" });
         }
       }
     );
-
     // Get enrollments for a specific class
     app.get("/enrollments/class/:classId", async (req, res) => {
       const classId = req.params.classId;
@@ -623,12 +707,13 @@ app.get("/payments/:id", verifyFBToken, verifyStudent, async (req, res) => {
         });
       }
     });
-
     // Assignments APIs
     app.get("/assignments/class/:classId", async (req, res) => {
       const classId = req.params.classId;
       try {
-        const assignments = await assignmentsCollection.find({ classId }).toArray();
+        const assignments = await assignmentsCollection
+          .find({ classId })
+          .toArray();
         res.send(assignments);
       } catch (error) {
         res.status(500).json({
@@ -637,7 +722,6 @@ app.get("/payments/:id", verifyFBToken, verifyStudent, async (req, res) => {
         });
       }
     });
-
     app.post("/assignments", verifyFBToken, verifyTeacher, async (req, res) => {
       try {
         const assignment = req.body;
@@ -647,14 +731,13 @@ app.get("/payments/:id", verifyFBToken, verifyStudent, async (req, res) => {
         });
         res.send(result);
       } catch (error) {
-        console.error("Error creating assignment:", error);
+       
         res.status(500).json({
           message: "Failed to create assignment",
           error: error.message,
         });
       }
     });
-
     app.patch("/assignments/:id/increment", async (req, res) => {
       const id = req.params.id;
       try {
@@ -670,7 +753,6 @@ app.get("/payments/:id", verifyFBToken, verifyStudent, async (req, res) => {
         });
       }
     });
-
     // Submissions APIs
     app.post("/submissions", async (req, res) => {
       try {
@@ -684,7 +766,6 @@ app.get("/payments/:id", verifyFBToken, verifyStudent, async (req, res) => {
         });
       }
     });
-
     // Get submissions for a specific class
     app.get("/submissions/class/:classId", async (req, res) => {
       const classId = req.params.classId;
@@ -700,7 +781,6 @@ app.get("/payments/:id", verifyFBToken, verifyStudent, async (req, res) => {
         });
       }
     });
-
     // Teaching Evaluation APIs
     app.post("/teaching-evaluation", async (req, res) => {
       try {
@@ -714,7 +794,6 @@ app.get("/payments/:id", verifyFBToken, verifyStudent, async (req, res) => {
         });
       }
     });
-
     app.get("/teaching-evaluation", async (req, res) => {
       try {
         const result = await teachingEvaluationsCollection
@@ -729,12 +808,10 @@ app.get("/payments/:id", verifyFBToken, verifyStudent, async (req, res) => {
         });
       }
     });
-
     const port = process.env.PORT || 3000;
     app.listen(port, () => console.log(`Server running on port ${port}`));
   } catch (err) {
     console.error("Server startup error:", err);
   }
 }
-
 run().catch(console.error);
