@@ -3,11 +3,14 @@ const express = require("express");
 const cors = require("cors");
 const { MongoClient, ObjectId } = require("mongodb");
 const admin = require("firebase-admin");
-const serviceAccount = require("./edumanage-firebase-admin-key.json");
 const stripe = require("stripe")(process.env.STRIPE_SECRET_KEY);
 const app = express();
 app.use(cors());
 app.use(express.json());
+
+const decodedKey = Buffer.from(process.env.FB_SERVICE_KEY, 'base64').toString('utf8')
+const serviceAccount = JSON.parse(decodedKey);
+
 admin.initializeApp({
   credential: admin.credential.cert(serviceAccount),
 });
@@ -18,6 +21,9 @@ const client = new MongoClient(uri, {
   useNewUrlParser: true,
   useUnifiedTopology: true,
 });
+
+
+
 let usersCollection;
 let teacherRequestsCollection;
 let classesCollection;
@@ -28,7 +34,7 @@ let submissionsCollection;
 let teachingEvaluationsCollection;
 async function run() {
   try {
-    await client.connect();
+    // await client.connect();
     const db = client.db("EduManageDB");
     usersCollection = db.collection("users");
     teacherRequestsCollection = db.collection("teacherRequests");
@@ -367,7 +373,7 @@ async function run() {
         res.status(500).send({ message: "Failed to fetch approved classes" });
       }
     });
-    app.get("/classes/approved/:id", async (req, res) => {
+    app.get("/classes/approved/:id", verifyFBToken,  async (req, res) => {
       try {
         const id = req.params.id;
         let query;
