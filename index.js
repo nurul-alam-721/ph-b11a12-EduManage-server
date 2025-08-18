@@ -373,32 +373,35 @@ async function run() {
         res.status(500).send({ message: "Failed to fetch approved classes" });
       }
     });
-    app.get("/classes/approved/:id", verifyFBToken,  async (req, res) => {
-      try {
-        const id = req.params.id;
-        let query;
-        // Check if the ID is a valid ObjectId
-        if (ObjectId.isValid(id)) {
-          query = { _id: new ObjectId(id), status: "approved" };
-        } else {
-          // If not a valid ObjectId, try as a string
-          query = { _id: id, status: "approved" };
-        }
-        const classItem = await classesCollection.findOne(query);
-        if (!classItem) {
-          return res.status(404).send({
-            message: "Class not found or not approved",
-          });
-        }
-        res.send(classItem);
-      } catch (error) {
-       
-        res.status(500).send({
-          message: "Failed to fetch approved class",
-          error: error.message,
-        });
-      }
+   app.get("/classes/approved/:id", verifyFBToken, async (req, res) => {
+  try {
+    const id = req.params.id;
+    let query;
+    
+    if (ObjectId.isValid(id)) {
+      query = { _id: new ObjectId(id), status: "approved" };
+    } else {
+      query = { _id: id, status: "approved" };
+    }
+    
+    const classItem = await classesCollection.findOne(query);
+    
+    if (!classItem) {
+      return res.status(404).send({
+        message: "Class not found or not approved",
+      });
+    }
+    
+    // If the class is found and approved, send it to any authenticated user
+    res.send(classItem);
+    
+  } catch (error) {
+    res.status(500).send({
+      message: "Failed to fetch approved class",
+      error: error.message,
     });
+  }
+});
     // GET teacher's classes
     app.get(
       "/classes/teacher/:email",
@@ -675,29 +678,53 @@ async function run() {
       }
     });
 
-    app.get(
-      "/enrollments/:email",
-      verifyFBToken,
-      verifyStudent,
-      async (req, res) => {
-        try {
-          const studentEmail = req.params.email;
-          // Ensure the logged-in user can only fetch their own enrollments
-          if (req.decoded.email !== studentEmail) {
-            return res.status(403).send({
-              message: "Forbidden: Cannot view other users' enrollments",
-            });
-          }
-          const userEnrollments = await enrollmentsCollection
-            .find({ studentEmail: studentEmail })
-            .toArray();
-          res.send(userEnrollments);
-        } catch (error) {
-         
-          res.status(500).send({ message: "Failed to fetch user enrollments" });
-        }
+   app.get(
+  "/enrollments/:email",
+  verifyFBToken,
+  async (req, res) => {
+    try {
+      const studentEmail = req.params.email;
+      const user = await usersCollection.findOne({ email: req.decoded.email });
+
+      // Admins can see ALL enrollments
+      if (user.role === "admin") {
+        const allEnrollments = await enrollmentsCollection.find().toArray();
+        return res.send(allEnrollments);
       }
-    );
+
+      // Teachers can see enrollments for THEIR classes only
+      if (user.role === "teacher") {
+        const teacherClasses = await classesCollection.find({ 
+          email: req.decoded.email 
+        }).toArray();
+        
+        const classIds = teacherClasses.map(c => c._id);
+        const enrollments = await enrollmentsCollection
+          .find({ 
+            classId: { $in: classIds }
+          })
+          .toArray();
+        
+        return res.send(enrollments);
+      }
+
+      // Students can ONLY see their own enrollments
+      if (req.decoded.email !== studentEmail) {
+        return res.status(403).send({
+          message: "Forbidden: You can only view your own enrollments"
+        });
+      }
+
+      // Fetch and return the student's enrollments
+      const userEnrollments = await enrollmentsCollection
+        .find({ studentEmail: studentEmail })
+        .toArray();
+      res.send(userEnrollments);
+    } catch (error) {
+      res.status(500).send({ message: "Failed to fetch enrollments" });
+    }
+  }
+);
     // Get enrollments for a specific class
     app.get("/enrollments/class/:classId", async (req, res) => {
       const classId = req.params.classId;
