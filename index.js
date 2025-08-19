@@ -8,7 +8,9 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-const decodedKey = Buffer.from(process.env.FB_SERVICE_KEY, 'base64').toString('utf8')
+const decodedKey = Buffer.from(process.env.FB_SERVICE_KEY, "base64").toString(
+  "utf8"
+);
 const serviceAccount = JSON.parse(decodedKey);
 
 admin.initializeApp({
@@ -21,8 +23,6 @@ const client = new MongoClient(uri, {
   useNewUrlParser: true,
   useUnifiedTopology: true,
 });
-
-
 
 let usersCollection;
 let teacherRequestsCollection;
@@ -255,7 +255,6 @@ async function run() {
           }
           res.send(result);
         } catch (error) {
-        
           res.status(500).send({ message: "Failed to make user admin" });
         }
       }
@@ -326,12 +325,9 @@ async function run() {
     // GET all approved classes (for general display) - MODIFIED
     app.get("/classes/approved", async (req, res) => {
       try {
-       
         const approvedClasses = await classesCollection
           .find({ status: "approved" })
           .toArray();
-
-      
 
         // Transform the data to ensure all required fields are present
         const transformedClasses = await Promise.all(
@@ -362,46 +358,44 @@ async function run() {
               image,
               totalEnrolled,
               // Add alias for compatibility with frontend
-              totalEnrolled : totalEnrolled,
+              totalEnrolled: totalEnrolled,
             };
           })
         );
 
         res.send(transformedClasses);
       } catch (error) {
-       
         res.status(500).send({ message: "Failed to fetch approved classes" });
       }
     });
-   app.get("/classes/approved/:id", verifyFBToken, async (req, res) => {
-  try {
-    const id = req.params.id;
-    let query;
-    
-    if (ObjectId.isValid(id)) {
-      query = { _id: new ObjectId(id), status: "approved" };
-    } else {
-      query = { _id: id, status: "approved" };
-    }
-    
-    const classItem = await classesCollection.findOne(query);
-    
-    if (!classItem) {
-      return res.status(404).send({
-        message: "Class not found or not approved",
-      });
-    }
-    
-    // If the class is found and approved, send it to any authenticated user
-    res.send(classItem);
-    
-  } catch (error) {
-    res.status(500).send({
-      message: "Failed to fetch approved class",
-      error: error.message,
+    app.get("/classes/approved/:id", verifyFBToken, async (req, res) => {
+      try {
+        const id = req.params.id;
+        let query;
+
+        if (ObjectId.isValid(id)) {
+          query = { _id: new ObjectId(id), status: "approved" };
+        } else {
+          query = { _id: id, status: "approved" };
+        }
+
+        const classItem = await classesCollection.findOne(query);
+
+        if (!classItem) {
+          return res.status(404).send({
+            message: "Class not found or not approved",
+          });
+        }
+
+        // If the class is found and approved, send it to any authenticated user
+        res.send(classItem);
+      } catch (error) {
+        res.status(500).send({
+          message: "Failed to fetch approved class",
+          error: error.message,
+        });
+      }
     });
-  }
-});
     // GET teacher's classes
     app.get(
       "/classes/teacher/:email",
@@ -550,7 +544,6 @@ async function run() {
           });
           res.send({ clientSecret: paymentIntent.client_secret });
         } catch (err) {
-          
           res
             .status(500)
             .send({ error: err.message || "Failed to create payment intent" });
@@ -625,7 +618,6 @@ async function run() {
           message: "Payment and enrollment successful!",
         });
       } catch (err) {
-       
         res.status(500).send({
           error: err.message || "Failed to process payment and enrollment.",
         });
@@ -654,7 +646,6 @@ async function run() {
 
           res.send(paymentsWithMethod);
         } catch (error) {
-         
           res.status(500).send({ message: "Failed to fetch payments" });
         }
       }
@@ -678,53 +669,53 @@ async function run() {
       }
     });
 
-   app.get(
-  "/enrollments/:email",
-  verifyFBToken,
-  async (req, res) => {
-    try {
-      const studentEmail = req.params.email;
-      const user = await usersCollection.findOne({ email: req.decoded.email });
-
-      // Admins can see ALL enrollments
-      if (user.role === "admin") {
-        const allEnrollments = await enrollmentsCollection.find().toArray();
-        return res.send(allEnrollments);
-      }
-
-      // Teachers can see enrollments for THEIR classes only
-      if (user.role === "teacher") {
-        const teacherClasses = await classesCollection.find({ 
-          email: req.decoded.email 
-        }).toArray();
-        
-        const classIds = teacherClasses.map(c => c._id);
-        const enrollments = await enrollmentsCollection
-          .find({ 
-            classId: { $in: classIds }
-          })
-          .toArray();
-        
-        return res.send(enrollments);
-      }
-
-      // Students can ONLY see their own enrollments
-      if (req.decoded.email !== studentEmail) {
-        return res.status(403).send({
-          message: "Forbidden: You can only view your own enrollments"
+    app.get("/enrollments/:email", verifyFBToken, async (req, res) => {
+      try {
+        const studentEmail = req.params.email;
+        const user = await usersCollection.findOne({
+          email: req.decoded.email,
         });
-      }
 
-      // Fetch and return the student's enrollments
-      const userEnrollments = await enrollmentsCollection
-        .find({ studentEmail: studentEmail })
-        .toArray();
-      res.send(userEnrollments);
-    } catch (error) {
-      res.status(500).send({ message: "Failed to fetch enrollments" });
-    }
-  }
-);
+        // Admins can see ALL enrollments
+        if (user.role === "admin") {
+          const allEnrollments = await enrollmentsCollection.find().toArray();
+          return res.send(allEnrollments);
+        }
+
+        // Teachers can see enrollments for THEIR classes only
+        if (user.role === "teacher") {
+          const teacherClasses = await classesCollection
+            .find({
+              email: req.decoded.email,
+            })
+            .toArray();
+
+          const classIds = teacherClasses.map((c) => c._id);
+          const enrollments = await enrollmentsCollection
+            .find({
+              classId: { $in: classIds },
+            })
+            .toArray();
+
+          return res.send(enrollments);
+        }
+
+        // Students can ONLY see their own enrollments
+        if (req.decoded.email !== studentEmail) {
+          return res.status(403).send({
+            message: "Forbidden: You can only view your own enrollments",
+          });
+        }
+
+        // Fetch and return the student's enrollments
+        const userEnrollments = await enrollmentsCollection
+          .find({ studentEmail: studentEmail })
+          .toArray();
+        res.send(userEnrollments);
+      } catch (error) {
+        res.status(500).send({ message: "Failed to fetch enrollments" });
+      }
+    });
     // Get enrollments for a specific class
     app.get("/enrollments/class/:classId", async (req, res) => {
       const classId = req.params.classId;
@@ -764,7 +755,6 @@ async function run() {
         });
         res.send(result);
       } catch (error) {
-       
         res.status(500).json({
           message: "Failed to create assignment",
           error: error.message,
@@ -786,6 +776,46 @@ async function run() {
         });
       }
     });
+    // Delete an assignment
+    app.delete(
+      "/assignments/:id",
+      verifyFBToken,
+      verifyTeacher,
+      async (req, res) => {
+        const id = req.params.id;
+        try {
+          // Check if the assignment exists
+          const assignment = await assignmentsCollection.findOne({
+            _id: new ObjectId(id),
+          });
+          if (!assignment) {
+            return res.status(404).json({ message: "Assignment not found" });
+          }
+
+          // Delete the assignment
+          const result = await assignmentsCollection.deleteOne({
+            _id: new ObjectId(id),
+          });
+
+          if (result.deletedCount === 0) {
+            return res
+              .status(404)
+              .json({ message: "Failed to delete assignment" });
+          }
+
+          res.status(200).json({
+            message: "Assignment deleted successfully",
+            deletedCount: result.deletedCount,
+          });
+        } catch (error) {
+          console.error("Error deleting assignment:", error);
+          res.status(500).json({
+            message: "Failed to delete assignment",
+            error: error.message,
+          });
+        }
+      }
+    );
     // Submissions APIs
     app.post("/submissions", async (req, res) => {
       try {
@@ -815,7 +845,7 @@ async function run() {
       }
     });
     // Teaching Evaluation APIs
-    app.post("/teaching-evaluation", async (req, res) => {
+    app.post("/teaching-evaluations", async (req, res) => {
       try {
         const feedback = req.body;
         const result = await teachingEvaluationsCollection.insertOne(feedback);
@@ -837,6 +867,59 @@ async function run() {
       } catch (error) {
         res.status(500).json({
           message: "Failed to fetch teaching evaluations",
+          error: error.message,
+        });
+      }
+    });
+
+    // Get teaching evaluations for a specific class
+    app.get("/teaching-evaluations/class/:classId", async (req, res) => {
+      const classId = req.params.classId;
+      try {
+        const evaluations = await teachingEvaluationsCollection
+          .find({ classId: classId })
+          .sort({ createdAt: -1 })
+          .toArray();
+        res.send(evaluations);
+      } catch (error) {
+        res.status(500).json({
+          message: "Failed to fetch teaching evaluations",
+          error: error.message,
+        });
+      }
+    });
+
+    app.delete("/teaching-evaluations/:id", verifyFBToken, async (req, res) => {
+      const id = req.params.id;
+      const userEmail = req.decoded.email; // Get email from Firebase token
+
+      try {
+        // Check if the evaluation exists and belongs to the current user
+        const evaluation = await teachingEvaluationsCollection.findOne({
+          _id: new ObjectId(id),
+          studentEmail: userEmail, // Only allow deletion of own evaluations
+        });
+
+        if (!evaluation) {
+          return res.status(404).json({
+            message:
+              "Teaching evaluation not found or you don't have permission to delete it",
+          });
+        }
+
+        // Delete the evaluation
+        const result = await teachingEvaluationsCollection.deleteOne({
+          _id: new ObjectId(id),
+        });
+
+        res.status(200).json({
+          message: "Teaching evaluation deleted successfully",
+          deletedCount: result.deletedCount,
+        });
+      } catch (error) {
+        console.error("Error deleting teaching evaluation:", error);
+        res.status(500).json({
+          message: "Failed to delete teaching evaluation",
           error: error.message,
         });
       }
